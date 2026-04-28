@@ -1,0 +1,288 @@
+/*
+The MIT License
+Copyright (c) 2019 Lehrstuhl Informatik 11 - RWTH Aachen University
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE
+
+This file is part of embeddedRTPS.
+
+Author: i11 - Embedded Software, RWTH Aachen University
+*/
+#include "rtps/discovery/TopicData.h"
+#include "rtps/messages/MessageTypes.h"
+#include "rtps/utils/Log.h"
+#include <cstring>
+
+using rtps::TopicData;
+using rtps::TopicDataCompressed;
+using rtps::SMElement::ParameterId;
+
+#if SERDE_VERBOSE && RTPS_GLOBAL_VERBOSE
+#define SERDE_LOG(...) RTPS_LOG("Serde", SERDE_VERBOSE, __VA_ARGS__)
+#else
+#define SERDE_LOG(...) RTPS_TRACE_LOG_EMIT("Serde", __VA_ARGS__)
+#endif
+
+bool TopicData::matchesTopicOf(const TopicData &other) {
+  return strcmp(this->topicName, other.topicName) == 0 &&
+         strcmp(this->typeName, other.typeName) == 0;
+}
+
+bool TopicData::readFromUcdrBuffer(ucdrBuffer &buffer) {
+
+  while (ucdr_buffer_remaining(&buffer) >= 4) {
+    ParameterId pid;
+    uint16_t length;
+    Locator uLoc;
+    ucdr_deserialize_uint16_t(&buffer, reinterpret_cast<uint16_t *>(&pid));
+    ucdr_deserialize_uint16_t(&buffer, &length);
+    SERDE_LOG("pid=%u pos=%u length=%u", static_cast<unsigned>(pid),
+              static_cast<unsigned>(ucdr_buffer_length(&buffer)),
+              static_cast<unsigned>(length));
+
+    if (ucdr_buffer_remaining(&buffer) < length) {
+      return false;
+    }
+
+    switch (pid) {
+    case ParameterId::PID_ENDPOINT_GUID:
+      ucdr_deserialize_array_uint8_t(&buffer, endpointGuid.prefix.id.data(),
+                                     endpointGuid.prefix.id.size());
+      ucdr_deserialize_array_uint8_t(&buffer,
+                                     endpointGuid.entityId.entityKey.data(),
+                                     endpointGuid.entityId.entityKey.size());
+      ucdr_deserialize_uint8_t(&buffer, reinterpret_cast<uint8_t *>(
+                                            &endpointGuid.entityId.entityKind));
+      break;
+    case ParameterId::PID_RELIABILITY:
+      ucdr_deserialize_uint32_t(&buffer,
+                                reinterpret_cast<uint32_t *>(&reliabilityKind));
+      buffer.iterator += 8;
+      SERDE_LOG("pid=PID_RELIABILITY pos=%u",
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      // TODO Skip 8 bytes. don't know what they are yet
+      break;
+    case ParameterId::PID_SENTINEL:
+      SERDE_LOG("pid=PID_SENTINEL pos=%u",
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      return true;
+    case ParameterId::PID_TOPIC_NAME:
+      {
+        uint32_t topicNameLength;
+        SERDE_LOG("pid=PID_TOPIC_NAME start pos=%u topic=%s",
+                  static_cast<unsigned>(ucdr_buffer_length(&buffer)),
+                  topicName);
+        ucdr_deserialize_uint32_t(&buffer, &topicNameLength);
+        SERDE_LOG("pid=PID_TOPIC_NAME len=%u pos=%u", topicNameLength,
+                  static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+        ucdr_deserialize_array_char(&buffer, topicName, topicNameLength);
+        SERDE_LOG("pid=PID_TOPIC_NAME parsed topic=%s pos=%u", topicName,
+                  static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      }
+      break;
+    case ParameterId::PID_TYPE_NAME:
+      uint32_t typeNameLength;
+      ucdr_deserialize_uint32_t(&buffer, &typeNameLength);
+      ucdr_deserialize_array_char(&buffer, typeName, typeNameLength);
+      SERDE_LOG("pid=PID_TYPE_NAME pos=%u",
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      break;
+    case ParameterId::PID_UNICAST_LOCATOR:
+      uLoc.readFromUcdrBuffer(buffer);
+      if (uLoc.kind == LocatorKind_t::LOCATOR_KIND_UDPv4 &&
+          uLoc.isSameSubnet()) {
+        unicastLocator = uLoc;
+      }
+      SERDE_LOG("pid=PID_UNICAST_LOCATOR pos=%u",
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      break;
+    case ParameterId::PID_MULTICAST_LOCATOR:
+      multicastLocator.readFromUcdrBuffer(buffer);
+      break;
+    
+    case ParameterId::PID_STREAM_SUPPORT:
+      ucdr_deserialize_uint16_t(&buffer, reinterpret_cast<uint16_t *>(&stream_support));
+      SERDE_LOG("pid=PID_STREAM_SUPPORT value=%u pos=%u",
+                static_cast<unsigned>(stream_support),
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      break;
+
+    case ParameterId::PID_AGGREGATION_SUPPORT:
+      ucdr_deserialize_uint16_t(
+          &buffer, reinterpret_cast<uint16_t *>(&aggregation_support));
+      SERDE_LOG("pid=PID_AGGREGATION_SUPPORT value=%u pos=%u",
+                static_cast<unsigned>(aggregation_support),
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      break;
+    
+    case ParameterId::PID_DURABILITY:
+      ucdr_deserialize_uint32_t(&buffer, reinterpret_cast<uint32_t *>(&durabilityKind));
+      SERDE_LOG("pid=PID_DURABILITY pos=%u",
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+      break;
+
+    default:
+      buffer.iterator += length;
+      buffer.last_data_size = 1;
+      SERDE_LOG("pid=DEFAULT pos=%u",
+                static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+    }
+
+    uint32_t alignment = ucdr_buffer_alignment(&buffer, 4);
+    buffer.iterator += alignment;
+    buffer.last_data_size = 4; // 4 Byte alignment per element
+    SERDE_LOG("alignment applied pos=%u",
+              static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+  }
+  return ucdr_buffer_remaining(&buffer) == 0;
+}
+
+bool TopicData::serializeIntoUcdrBuffer(ucdrBuffer &buffer) const {
+  // TODO Check if buffer length is sufficient
+  const uint16_t guidSize = sizeof(GuidPrefix_t::id) + 4;
+
+#if SUPPRESS_UNICAST
+  if (multicastLocator.kind != LocatorKind_t::LOCATOR_KIND_UDPv4) {
+#endif
+    ucdr_serialize_uint16_t(&buffer, ParameterId::PID_UNICAST_LOCATOR);
+    ucdr_serialize_uint16_t(&buffer, sizeof(Locator));
+    ucdr_serialize_array_uint8_t(
+        &buffer, reinterpret_cast<const uint8_t *>(&unicastLocator),
+        sizeof(Locator));
+  SERDE_LOG("serialize PID_UNICAST_LOCATOR pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+#if SUPPRESS_UNICAST
+  }
+#endif
+
+  if (multicastLocator.kind == LocatorKind_t::LOCATOR_KIND_UDPv4) {
+    ucdr_serialize_uint16_t(&buffer, ParameterId::PID_MULTICAST_LOCATOR);
+    ucdr_serialize_uint16_t(&buffer, sizeof(Locator));
+    ucdr_serialize_array_uint8_t(
+        &buffer, reinterpret_cast<const uint8_t *>(&multicastLocator),
+        sizeof(Locator));
+  }
+
+  // It's a 32 bit instead of 16 because it seems like the field is padded
+  const auto lenTopicName =
+      static_cast<uint32_t>(strlen(topicName) + 1); // + \0
+  uint16_t topicAlignment = 0;
+  if (lenTopicName % 4 != 0) {
+    topicAlignment = static_cast<uint8_t>(4 - (lenTopicName % 4));
+  }
+  const auto totalLengthTopicNameField = static_cast<uint16_t>(
+      sizeof(lenTopicName) + lenTopicName + topicAlignment);
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_TOPIC_NAME);
+  SERDE_LOG("serialize PID_TOPIC_NAME start pos=%u topic=%s",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)), topicName);
+  ucdr_serialize_uint16_t(&buffer, totalLengthTopicNameField);
+  SERDE_LOG("serialize PID_TOPIC_NAME total_len=%u pos=%u",
+            totalLengthTopicNameField,
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+  ucdr_serialize_uint32_t(&buffer, lenTopicName);
+  SERDE_LOG("serialize PID_TOPIC_NAME str_len=%u pos=%u", lenTopicName,
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+  ucdr_serialize_array_char(&buffer, topicName, lenTopicName);
+  SERDE_LOG("serialize PID_TOPIC_NAME body pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+  ucdr_align_to(&buffer, 4);
+  SERDE_LOG("serialize PID_TOPIC_NAME aligned pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  // It's a 32 bit instead of 16 because it seems like the field is padded
+  const auto lenTypeName = static_cast<uint32_t>(strlen(typeName) + 1); // + \0
+  uint16_t typeAlignment = 0;
+  if (lenTypeName % 4 != 0) {
+    typeAlignment = static_cast<uint8_t>(4 - (lenTypeName % 4));
+  }
+  const auto totalLengthTypeNameField =
+      static_cast<uint16_t>(sizeof(lenTypeName) + lenTypeName + typeAlignment);
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_TYPE_NAME);
+  ucdr_serialize_uint16_t(&buffer, totalLengthTypeNameField);
+  ucdr_serialize_uint32_t(&buffer, lenTypeName);
+  ucdr_serialize_array_char(&buffer, typeName, lenTypeName);
+  ucdr_align_to(&buffer, 4);
+  SERDE_LOG("serialize PID_TYPE_NAME pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_KEY_HASH);
+  ucdr_serialize_uint16_t(&buffer, guidSize);
+  ucdr_serialize_array_uint8_t(&buffer, endpointGuid.prefix.id.data(),
+                               endpointGuid.prefix.id.size());
+  ucdr_serialize_array_uint8_t(&buffer, endpointGuid.entityId.entityKey.data(),
+                               endpointGuid.entityId.entityKey.size());
+  ucdr_serialize_uint8_t(
+      &buffer, static_cast<uint8_t>(endpointGuid.entityId.entityKind));
+  SERDE_LOG("serialize PID_KEY_HASH pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_ENDPOINT_GUID);
+  ucdr_serialize_uint16_t(&buffer, guidSize);
+  ucdr_serialize_array_uint8_t(&buffer, endpointGuid.prefix.id.data(),
+                               endpointGuid.prefix.id.size());
+  ucdr_serialize_array_uint8_t(&buffer, endpointGuid.entityId.entityKey.data(),
+                               endpointGuid.entityId.entityKey.size());
+  ucdr_serialize_uint8_t(
+      &buffer, static_cast<uint8_t>(endpointGuid.entityId.entityKind));
+  SERDE_LOG("serialize PID_ENDPOINT_GUID pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  const uint8_t unidentifiedOffset = 8;
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_RELIABILITY);
+  ucdr_serialize_uint16_t(&buffer,
+                          sizeof(ReliabilityKind_t) + unidentifiedOffset);
+  ucdr_serialize_uint32_t(&buffer, static_cast<uint32_t>(reliabilityKind));
+  ucdr_serialize_uint32_t(&buffer, 0); // unidentified additional value
+  ucdr_serialize_uint32_t(&buffer, 0); // unidentified additional value
+  SERDE_LOG("serialize PID_RELIABILITY pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_DURABILITY);
+  ucdr_serialize_uint16_t(&buffer, sizeof(DurabilityKind_t));
+  ucdr_serialize_uint32_t(&buffer, static_cast<uint32_t>(durabilityKind));
+  SERDE_LOG("serialize PID_DURABILITY pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_STREAM_SUPPORT);
+  ucdr_serialize_uint16_t(&buffer, sizeof(uint16_t));
+  ucdr_serialize_uint16_t(&buffer, stream_support);
+  ucdr_align_to(&buffer, 4);
+  SERDE_LOG("serialize PID_STREAM_SUPPORT value=%u pos=%u",
+            static_cast<unsigned>(stream_support),
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_AGGREGATION_SUPPORT);
+  ucdr_serialize_uint16_t(&buffer, sizeof(uint16_t));
+  ucdr_serialize_uint16_t(&buffer, aggregation_support);
+  ucdr_align_to(&buffer, 4);
+  SERDE_LOG("serialize PID_AGGREGATION_SUPPORT value=%u pos=%u",
+            static_cast<unsigned>(aggregation_support),
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  ucdr_serialize_uint16_t(&buffer, ParameterId::PID_SENTINEL);
+  ucdr_serialize_uint16_t(&buffer, 0);
+  SERDE_LOG("serialize PID_SENTINEL pos=%u",
+            static_cast<unsigned>(ucdr_buffer_length(&buffer)));
+
+  return true;
+}
+
+bool TopicDataCompressed::matchesTopicOf(const TopicData &other) const {
+  return (std::hash<std::string>{}(std::string(other.topicName)) == topicHash &&
+          std::hash<std::string>{}(std::string(other.typeName)) == typeHash);
+}

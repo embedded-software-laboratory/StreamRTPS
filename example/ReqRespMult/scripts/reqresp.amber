@@ -1,0 +1,36 @@
+import { file_exists } from "std/fs"
+
+main(args) {
+    
+    echo "Executing Request Response Example!"
+    let current_dir = $ echo \$PWD $ failed {
+        echo "Failed to get current working dir."
+    }
+    let build_dir = current_dir + "/build/"
+
+
+    if not file_exists(build_dir + "MultiSender"){
+        echo "multi_sender missing, looking in " + build_dir + " for multi_sender" 
+        exit 1
+    }
+
+    if not file_exists(build_dir + "MultiResponder"){
+        echo "multi_responder missing, looking in " + build_dir + " for multi_responder" 
+        exit 1
+    }
+    
+    trust $ {build_dir + "MultiSender"} > {build_dir + "MultiSender"}.txt & $ 
+    let multi_sender_pid = $ echo \$! $?
+
+    trust $ {build_dir + "MultiResponder"} > {build_dir + "MultiResponder"}.txt & $
+    let multi_responder_pid = $ echo \$! $?
+    
+    // Give them more time to sleep
+    trust $ sleep 15 $
+
+    $kill {multi_sender_pid} >/dev/null 2>&1$?
+    $kill {multi_responder_pid} >/dev/null 2>&1$?
+    
+    echo "Terminated experiment." 
+    exit 0
+}

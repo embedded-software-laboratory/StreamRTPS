@@ -1,0 +1,65 @@
+add_executable(unordered_history_cache_tests
+    test_unordered_history_cache.cpp
+)
+
+target_link_libraries(unordered_history_cache_tests PRIVATE embeddedrtps)
+
+configure_static_example(unordered_history_cache_tests)
+
+add_executable(ordered_history_cache_tests
+    test_ordered_history_cache.cpp
+)
+
+target_link_libraries(ordered_history_cache_tests PRIVATE embeddedrtps)
+
+configure_static_example(ordered_history_cache_tests)
+
+add_executable(heartbeat_aggregation_tests
+    test_heartbeat_aggregation.cpp
+)
+
+target_link_libraries(heartbeat_aggregation_tests PRIVATE embeddedrtps)
+
+configure_static_example(heartbeat_aggregation_tests)
+
+add_executable(payload_aggregation_tests
+    test_payload_aggregation.cpp
+)
+
+target_link_libraries(payload_aggregation_tests PRIVATE embeddedrtps)
+
+configure_static_example(payload_aggregation_tests)
+
+add_executable(heartbeat_suppression_tests
+    test_heartbeat_suppression.cpp
+)
+
+target_link_libraries(heartbeat_suppression_tests PRIVATE embeddedrtps)
+
+configure_static_example(heartbeat_suppression_tests)
+
+add_executable(reliable_loss_tests
+    test_reliable_loss.cpp
+)
+
+target_link_libraries(reliable_loss_tests PRIVATE embeddedrtps)
+
+configure_static_example(reliable_loss_tests)
+
+add_executable(heartbeat_continuity_tests
+    test_heartbeat_continuity.cpp
+)
+
+target_link_libraries(heartbeat_continuity_tests PRIVATE embeddedrtps)
+
+configure_static_example(heartbeat_continuity_tests)
+
+enable_testing()
+add_test(NAME unordered_history_cache_tests COMMAND unordered_history_cache_tests)
+add_test(NAME ordered_history_cache_tests COMMAND ordered_history_cache_tests)
+add_test(NAME heartbeat_aggregation_tests COMMAND heartbeat_aggregation_tests)
+add_test(NAME payload_aggregation_tests COMMAND payload_aggregation_tests)
+add_test(NAME heartbeat_suppression_tests COMMAND heartbeat_suppression_tests)
+add_test(NAME reliable_loss_tests COMMAND reliable_loss_tests)
+add_test(NAME heartbeat_continuity_tests COMMAND heartbeat_continuity_tests)
+
